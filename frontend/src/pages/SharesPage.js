@@ -33,6 +33,7 @@ function SharesPage() {
   const [showImportHoldings, setShowImportHoldings] = useState(false);
   const [importMemberId, setImportMemberId] = useState('');
   const [showImportDividends, setShowImportDividends] = useState(false);
+  const [importDivMemberId, setImportDivMemberId] = useState('');
 
   // Dividend year filter (for dividends tab and reports tab)
   const [divReportYear, setDivReportYear] = useState('all');
@@ -235,6 +236,7 @@ function SharesPage() {
     if (!fileInput.files[0]) return showMsg('Select a file');
     const formData = new FormData();
     formData.append('file', fileInput.files[0]);
+    if (importDivMemberId) formData.append('family_member_id', importDivMemberId);
     try {
       const res = await api.post('/shares/import-dividends', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
       showMsg(res.data.message);
@@ -582,12 +584,21 @@ function SharesPage() {
               <div className="card-body">
                 <p style={{ fontSize: '0.85rem', color: 'var(--gray-500)', marginBottom: '1rem' }}>
                   Upload Excel with columns: Date, Dividend (stock name), Account (Saravana/Iswarya/HUF), Amount.
-                  Account names are matched to family members.
+                  Choose a member to import all rows to that member (Account column not needed), or leave on Auto-detect to match the Account column.
                 </p>
                 <form onSubmit={handleImportDividends}>
-                  <div className="form-group">
-                    <label className="form-label">Excel File</label>
-                    <input type="file" accept=".xlsx,.xls,.csv" className="form-control" required style={{ maxWidth: '400px' }} />
+                  <div className="form-row" style={{ marginBottom: '1rem' }}>
+                    <div className="form-group">
+                      <label className="form-label">Member</label>
+                      <select value={importDivMemberId} onChange={e => setImportDivMemberId(e.target.value)} className="form-control">
+                        <option value="">Auto-detect from Account column</option>
+                        {members.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                      </select>
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Excel File</label>
+                      <input type="file" accept=".xlsx,.xls,.csv" className="form-control" required />
+                    </div>
                   </div>
                   <div style={{ display: 'flex', gap: '0.5rem' }}>
                     <button type="submit" className="btn btn-primary">Import</button>

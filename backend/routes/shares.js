@@ -360,6 +360,8 @@ router.delete('/dividends/:id', async (req, res) => {
 router.post('/import-dividends', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    const { family_member_id } = req.body; // optional: import all rows to this member
+    const forcedMemberId = family_member_id ? parseInt(family_member_id) : null;
     const workbook = XLSX.readFile(req.file.path);
     const sheet = workbook.Sheets[workbook.SheetNames[0]];
     const data = XLSX.utils.sheet_to_json(sheet, { defval: '' });
@@ -373,9 +375,9 @@ router.post('/import-dividends', upload.single('file'), async (req, res) => {
       const account = (row['Account'] || row['account'] || '').toString().trim().toLowerCase();
       let dateVal = row['Date'] || row['date'] || '';
 
-      if (!stockName || !amount || !account) { skipped++; continue; }
+      if (!stockName || !amount || (!forcedMemberId && !account)) { skipped++; continue; }
 
-      const memberId = memberMap[account];
+      const memberId = forcedMemberId || memberMap[account];
       if (!memberId) { skipped++; continue; }
 
       // Parse date - handle Excel serial numbers
