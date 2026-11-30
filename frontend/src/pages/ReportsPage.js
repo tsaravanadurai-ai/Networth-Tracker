@@ -351,21 +351,39 @@ function ReportsPage() {
     return classMap;
   })() : null;
 
-  const assetClassColors = [
-    '#4F46E5', '#EC4899', '#10B981', '#F59E0B', '#8B5CF6',
-    '#EF4444', '#06B6D4', '#84CC16', '#F97316', '#6366F1',
-    '#14B8A6', '#E11D48', '#7C3AED', '#0EA5E9'
-  ];
+  // Unique color per asset class, consistent across every chart and table below.
+  // Hues are spread evenly around the wheel (so no two classes look alike), with
+  // alternating lightness/saturation to separate neighbouring hues. Keyed by class
+  // name, so a class keeps its color regardless of sort order in any given view.
+  const assetColorMap = (() => {
+    const names = new Set();
+    if (assetTrend && assetTrend.assetClasses) assetTrend.assetClasses.forEach(c => { if (!assetTrend.isDebt[c]) names.add(c); });
+    if (assetClassData) Object.entries(assetClassData).forEach(([c, d]) => { if (!d.isDebt) names.add(c); });
+    const list = Array.from(names).sort();
+    const N = Math.max(list.length, 1);
+    const map = {};
+    list.forEach((cat, i) => {
+      const hue = Math.round((i * 360) / N);
+      const sat = 62 + (i % 3) * 10;   // 62 / 72 / 82
+      const light = 45 + (i % 2) * 13; // 45 / 58
+      map[cat] = { solid: `hsl(${hue}, ${sat}%, ${light}%)`, fill: `hsla(${hue}, ${sat}%, ${light}%, 0.15)` };
+    });
+    return map;
+  })();
+  const assetColor = (cat) => assetColorMap[cat] || { solid: '#9CA3AF', fill: 'rgba(156,163,175,0.15)' };
 
-  const assetClassChartData = assetClassData ? {
-    labels: Object.entries(assetClassData).filter(([_, d]) => !d.isDebt && d.currentValue > 0).map(([cat]) => cat),
-    datasets: [{
-      data: Object.entries(assetClassData).filter(([_, d]) => !d.isDebt && d.currentValue > 0).map(([_, d]) => d.currentValue),
-      backgroundColor: assetClassColors,
-      borderWidth: 2,
-      borderColor: '#fff',
-    }]
-  } : null;
+  const assetClassChartData = assetClassData ? (() => {
+    const cats = Object.entries(assetClassData).filter(([_, d]) => !d.isDebt && d.currentValue > 0);
+    return {
+      labels: cats.map(([cat]) => cat),
+      datasets: [{
+        data: cats.map(([_, d]) => d.currentValue),
+        backgroundColor: cats.map(([cat]) => assetColor(cat).solid),
+        borderWidth: 2,
+        borderColor: '#fff',
+      }]
+    };
+  })() : null;
 
   // ============ ASSET CLASS MONTH-OVER-MONTH ============
   // Locate the selected month in the trend, and the month before it, to show MoM deltas.
@@ -394,8 +412,8 @@ function ReportsPage() {
     datasets: assetTrend.assetClasses.filter(c => !assetTrend.isDebt[c]).map((cat, i) => ({
       label: cat,
       data: assetTrend.months.map(m => m.classes[cat] ? m.classes[cat].currentValue : 0),
-      borderColor: assetClassColors[i % assetClassColors.length],
-      backgroundColor: assetClassColors[i % assetClassColors.length] + '33',
+      borderColor: assetColor(cat).solid,
+      backgroundColor: assetColor(cat).fill,
       tension: 0.3,
       pointRadius: 2,
     }))
@@ -704,7 +722,7 @@ function ReportsPage() {
                       {assetMoM.rows.map((r, i) => (
                         <tr key={r.cat}>
                           <td>
-                            <span style={{ display: 'inline-block', width: '12px', height: '12px', borderRadius: '50%', backgroundColor: assetClassColors[i % assetClassColors.length], marginRight: '0.5rem' }}></span>
+                            <span style={{ display: 'inline-block', width: '12px', height: '12px', borderRadius: '50%', backgroundColor: assetColor(r.cat).solid, marginRight: '0.5rem' }}></span>
                             {r.cat}
                           </td>
                           <td style={{ textAlign: 'right' }} className="amount">{formatCurrency(r.prev)}</td>
@@ -818,7 +836,7 @@ function ReportsPage() {
                             return (
                               <tr key={cat}>
                                 <td>
-                                  <span style={{ display: 'inline-block', width: '12px', height: '12px', borderRadius: '50%', backgroundColor: assetClassColors[i % assetClassColors.length], marginRight: '0.5rem' }}></span>
+                                  <span style={{ display: 'inline-block', width: '12px', height: '12px', borderRadius: '50%', backgroundColor: assetColor(cat).solid, marginRight: '0.5rem' }}></span>
                                   {cat}
                                 </td>
                                 <td style={{ textAlign: 'right' }} className="amount">{formatCurrency(data.invested)}</td>
