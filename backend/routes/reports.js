@@ -275,6 +275,83 @@ router.get('/trend-all', async (req, res) => {
   }
 });
 
+// ============ ASSET CLASS MONTH-OVER-MONTH TREND ============
+// Returns, for every month that has data, the value of each asset class
+// (monthly_entries categories + Gold), so the client can show MoM changes.
+router.get('/asset-class-trend', async (req, res) => {
+  try {
+    const db = getDb();
+
+    // Categories from monthly_entries, aggregated across all members per month
+    const entries = (await db.execute(
+      `SELECT year, month, category,
+              SUM(invested_amount) as invested,
+              SUM(current_value) as currentValue
+       FROM monthly_entries
+       GROUP BY year, month, category
+       ORDER BY year ASC, month ASC`
+    )).rows;
+
+    const monthMap = {}; // key `${year}-${month}` -> { year, month, classes: {} }
+    const ensure = (year, month) => {
+      const key = `${year}-${month}`;
+      if (!monthMap[key]) monthMap[key] = { year, month, label: `${getMonthName(month)} ${year}`, classes: {} };
+      return monthMap[key];
+    };
+
+    entries.forEach(e => {
+      const row = ensure(e.year, e.month);
+      const isDebt = isDebtCategory(e.category);
+      if (!row.classes[e.category]) row.classes[e.category] = { invested: 0, currentValue: 0, isDebt };
+      if (isDebt) {
+        row.classes[e.category].currentValue += Math.abs(e.currentValue);
+      } else {
+        row.classes[e.category].invested += e.invested;
+        row.classes[e.category].currentValue += e.currentValue;
+      }
+    });
+
+    // Gold: cumulative grams up to each month, valued at that month's price
+    const goldEntries = (await db.execute('SELECT grams, purchase_amount, purchase_month, purchase_year FROM gold_savings')).rows;
+    const goldPrices = (await db.execute('SELECT year, month, price_per_gram FROM gold_prices ORDER BY year, month')).rows;
+    const goldPriceMap = {};
+    goldPrices.forEach(p => { goldPriceMap[`${p.year}-${p.month}`] = p.price_per_gram; });
+    const getGoldPrice = (year, month) => {
+      if (goldPriceMap[`${year}-${month}`]) return goldPriceMap[`${year}-${month}`];
+      let latest = 0;
+      for (const p of goldPrices) {
+        if (p.year < year || (p.year === year && p.month <= month)) latest = p.price_per_gram;
+      }
+      return latest;
+    };
+
+    if (goldEntries.length > 0) {
+      Object.values(monthMap).forEach(row => {
+        let grams = 0, purchase = 0;
+        goldEntries.forEach(g => {
+          if (g.purchase_year < row.year || (g.purchase_year === row.year && g.purchase_month <= row.month)) {
+            grams += g.grams; purchase += g.purchase_amount;
+          }
+        });
+        if (grams > 0) {
+          row.classes['Gold'] = { invested: purchase, currentValue: grams * getGoldPrice(row.year, row.month), isDebt: false };
+        }
+      });
+    }
+
+    const months = Object.values(monthMap).sort((a, b) => a.year !== b.year ? a.year - b.year : a.month - b.month);
+
+    // Stable list of all asset classes seen, assets first then debt
+    const classSet = {};
+    months.forEach(m => Object.entries(m.classes).forEach(([c, d]) => { classSet[c] = d.isDebt; }));
+    const assetClasses = Object.keys(classSet).sort((a, b) => (classSet[a] === classSet[b]) ? a.localeCompare(b) : (classSet[a] ? 1 : -1));
+
+    res.json({ months, assetClasses, isDebt: classSet });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get('/available-months', async (req, res) => {
   try {
     const db = getDb();

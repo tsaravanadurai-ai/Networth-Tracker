@@ -14,6 +14,7 @@ function isDebtCategory(cat) {
 
 function ReportsPage() {
   const [trendData, setTrendData] = useState(null);
+  const [assetTrend, setAssetTrend] = useState(null);
   const [month, setMonth] = useState(getCurrentMonth());
   const [year, setYear] = useState(getCurrentYear());
   const [summary, setSummary] = useState(null);
@@ -33,10 +34,12 @@ function ReportsPage() {
   const fetchAllData = async () => {
     setLoading(true);
     try {
-      const [trendRes] = await Promise.all([
+      const [trendRes, assetRes] = await Promise.all([
         api.get('/reports/trend-all'),
+        api.get('/reports/asset-class-trend'),
       ]);
       setTrendData(trendRes.data);
+      setAssetTrend(assetRes.data);
     } catch (err) {
       console.error(err);
     } finally {
@@ -344,6 +347,40 @@ function ReportsPage() {
     }]
   } : null;
 
+  // ============ ASSET CLASS MONTH-OVER-MONTH ============
+  // Locate the selected month in the trend, and the month before it, to show MoM deltas.
+  const assetMoM = (() => {
+    if (!assetTrend || !assetTrend.months || assetTrend.months.length === 0) return null;
+    const idx = assetTrend.months.findIndex(m => m.year === year && m.month === month);
+    const curr = idx >= 0 ? assetTrend.months[idx] : assetTrend.months[assetTrend.months.length - 1];
+    const prev = idx > 0 ? assetTrend.months[idx - 1]
+               : (idx === -1 && assetTrend.months.length > 1 ? assetTrend.months[assetTrend.months.length - 2] : null);
+    const classes = assetTrend.assetClasses.filter(c => !assetTrend.isDebt[c]);
+    const rows = classes.map(cat => {
+      const c = (curr && curr.classes[cat]) ? curr.classes[cat].currentValue : 0;
+      const p = (prev && prev.classes[cat]) ? prev.classes[cat].currentValue : 0;
+      return { cat, prev: p, curr: c, change: c - p, changePct: p > 0 ? ((c - p) / p) * 100 : null };
+    }).filter(r => r.curr !== 0 || r.prev !== 0);
+    const totalPrev = rows.reduce((s, r) => s + r.prev, 0);
+    const totalCurr = rows.reduce((s, r) => s + r.curr, 0);
+    rows.sort((a, b) => b.curr - a.curr);
+    return { curr, prev, rows, totalPrev, totalCurr, totalChange: totalCurr - totalPrev,
+             totalChangePct: totalPrev > 0 ? ((totalCurr - totalPrev) / totalPrev) * 100 : null };
+  })();
+
+  // Line chart: each asset class value across all months
+  const assetTrendChartData = (assetTrend && assetTrend.months.length > 0) ? {
+    labels: assetTrend.months.map(m => m.label),
+    datasets: assetTrend.assetClasses.filter(c => !assetTrend.isDebt[c]).map((cat, i) => ({
+      label: cat,
+      data: assetTrend.months.map(m => m.classes[cat] ? m.classes[cat].currentValue : 0),
+      borderColor: assetClassColors[i % assetClassColors.length],
+      backgroundColor: assetClassColors[i % assetClassColors.length] + '33',
+      tension: 0.3,
+      pointRadius: 2,
+    }))
+  } : null;
+
   // ============ RENDER ============
   return (
     <div>
@@ -622,6 +659,67 @@ function ReportsPage() {
             <label>Year:</label>
             <input type="number" value={year} onChange={(e) => setYear(Number(e.target.value))} min="2020" max="2050" />
           </div>
+
+          {assetMoM && assetMoM.rows.length > 0 && (
+            <div className="card" style={{ marginBottom: '2rem' }}>
+              <div className="card-header">
+                <h3>Month-over-Month Change by Asset Class</h3>
+                <span style={{ fontSize: '0.85rem', color: 'var(--gray-500)' }}>
+                  {assetMoM.prev ? `${assetMoM.prev.label} → ${assetMoM.curr.label}` : `${assetMoM.curr.label} (no prior month)`}
+                </span>
+              </div>
+              <div className="card-body">
+                <div className="table-container">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Asset Class</th>
+                        <th style={{ textAlign: 'right' }}>{assetMoM.prev ? assetMoM.prev.label : 'Prev'}</th>
+                        <th style={{ textAlign: 'right' }}>{assetMoM.curr.label}</th>
+                        <th style={{ textAlign: 'right' }}>Change</th>
+                        <th style={{ textAlign: 'right' }}>Change %</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {assetMoM.rows.map((r, i) => (
+                        <tr key={r.cat}>
+                          <td>
+                            <span style={{ display: 'inline-block', width: '12px', height: '12px', borderRadius: '50%', backgroundColor: assetClassColors[i % assetClassColors.length], marginRight: '0.5rem' }}></span>
+                            {r.cat}
+                          </td>
+                          <td style={{ textAlign: 'right' }} className="amount">{formatCurrency(r.prev)}</td>
+                          <td style={{ textAlign: 'right' }} className="amount">{formatCurrency(r.curr)}</td>
+                          <td style={{ textAlign: 'right' }} className={`amount ${r.change >= 0 ? 'positive' : 'negative'}`}>{r.change >= 0 ? '+' : ''}{formatCurrency(r.change)}</td>
+                          <td style={{ textAlign: 'right' }} className={`amount ${r.change >= 0 ? 'positive' : 'negative'}`}>{r.changePct === null ? '—' : (r.change >= 0 ? '+' : '') + r.changePct.toFixed(1) + '%'}</td>
+                        </tr>
+                      ))}
+                      <tr style={{ fontWeight: '700', background: 'var(--gray-50)' }}>
+                        <td>Total Assets</td>
+                        <td style={{ textAlign: 'right' }} className="amount">{formatCurrency(assetMoM.totalPrev)}</td>
+                        <td style={{ textAlign: 'right' }} className="amount">{formatCurrency(assetMoM.totalCurr)}</td>
+                        <td style={{ textAlign: 'right' }} className={`amount ${assetMoM.totalChange >= 0 ? 'positive' : 'negative'}`}>{assetMoM.totalChange >= 0 ? '+' : ''}{formatCurrency(assetMoM.totalChange)}</td>
+                        <td style={{ textAlign: 'right' }} className={`amount ${assetMoM.totalChange >= 0 ? 'positive' : 'negative'}`}>{assetMoM.totalChangePct === null ? '—' : (assetMoM.totalChange >= 0 ? '+' : '') + assetMoM.totalChangePct.toFixed(1) + '%'}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                {assetTrendChartData && assetTrend.months.length > 1 && (
+                  <div className="chart-container" style={{ height: '320px', marginTop: '1.5rem' }}>
+                    <Line
+                      data={assetTrendChartData}
+                      options={{
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        interaction: { mode: 'index', intersect: false },
+                        plugins: { legend: { position: 'bottom' } },
+                        scales: { y: { beginAtZero: true, ticks: { callback: (v) => '₹' + (v / 100000).toFixed(1) + 'L' } } }
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {assetClassData && Object.keys(assetClassData).length > 0 ? (
             <div>
