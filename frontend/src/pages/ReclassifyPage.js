@@ -14,6 +14,7 @@ function ReclassifyPage() {
   const [preview, setPreview] = useState(null);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     api.get('/entries/members').then(r => setMembers(r.data)).catch(() => {});
@@ -39,13 +40,18 @@ function ReclassifyPage() {
     finally { setBusy(false); }
   };
 
-  const apply = async () => {
+  const scopeLabel = memberId === 'all' ? 'all members' : (members.find(m => String(m.id) === String(memberId))?.name || 'selected member');
+  const yearLabel = fromYear ? `from ${fromYear} onward` : 'all years';
+
+  const requestApply = () => {
     if (!fromCat || !toCat) return showMsg('Pick both From and To categories');
     if (fromCat === toCat) return showMsg('From and To are the same');
     if (!preview || preview.total === 0) return showMsg('Run Preview first');
-    const scope = memberId === 'all' ? 'all members' : (members.find(m => String(m.id) === String(memberId))?.name || 'selected member');
-    const yearNote = fromYear ? ` from ${fromYear} onward` : ' (all years)';
-    if (!window.confirm(`Reclassify ${preview.total} entries from "${fromCat}" to "${toCat}" for ${scope}${yearNote}?\n\nThis updates historical data and cannot be auto-undone.`)) return;
+    setConfirming(true);
+  };
+
+  const doApply = async () => {
+    setConfirming(false);
     setBusy(true);
     try {
       const body = { from: fromCat, to: toCat };
@@ -72,7 +78,7 @@ function ReclassifyPage() {
         <div className="form-row" style={{ marginBottom: '1rem' }}>
           <div className="form-group">
             <label className="form-label">From (current category)</label>
-            <select value={fromCat} onChange={e => { setFromCat(e.target.value); setPreview(null); }} className="form-control">
+            <select value={fromCat} onChange={e => { setFromCat(e.target.value); setPreview(null); setConfirming(false); }} className="form-control">
               <option value="">Select...</option>
               {existing.map(e => <option key={e.category} value={e.category}>{e.category} ({e.count})</option>)}
             </select>
@@ -89,14 +95,14 @@ function ReclassifyPage() {
         <div className="form-row" style={{ marginBottom: '1rem' }}>
           <div className="form-group">
             <label className="form-label">Member</label>
-            <select value={memberId} onChange={e => { setMemberId(e.target.value); setPreview(null); }} className="form-control">
+            <select value={memberId} onChange={e => { setMemberId(e.target.value); setPreview(null); setConfirming(false); }} className="form-control">
               <option value="all">All members</option>
               {members.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>
           </div>
           <div className="form-group">
             <label className="form-label">From year (optional)</label>
-            <input type="number" value={fromYear} onChange={e => { setFromYear(e.target.value); setPreview(null); }}
+            <input type="number" value={fromYear} onChange={e => { setFromYear(e.target.value); setPreview(null); setConfirming(false); }}
               placeholder="e.g. 2021" min="2000" max="2050" className="form-control" />
           </div>
         </div>
@@ -112,9 +118,20 @@ function ReclassifyPage() {
           </div>
         )}
 
+        {confirming && preview && (
+          <div style={{ background: '#FEF2F2', border: '1px solid #FECACA', borderRadius: '8px', padding: '0.75rem 1rem', marginBottom: '1rem', fontSize: '0.9rem' }}>
+            Reclassify <strong>{preview.total}</strong> entries from <strong>"{fromCat}"</strong> to <strong>"{toCat}"</strong> for {scopeLabel} ({yearLabel})?
+            <div style={{ color: 'var(--gray-500)', fontSize: '0.8rem', margin: '0.25rem 0 0.75rem' }}>This updates historical data and cannot be auto-undone.</div>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <button className="btn btn-primary" onClick={doApply} disabled={busy}>Yes, apply migration</button>
+              <button className="btn btn-secondary" onClick={() => setConfirming(false)} disabled={busy}>Cancel</button>
+            </div>
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           <button className="btn btn-secondary" onClick={runPreview} disabled={busy}>Preview</button>
-          <button className="btn btn-primary" onClick={apply} disabled={busy || !preview || preview.total === 0}>Apply migration</button>
+          <button className="btn btn-primary" onClick={requestApply} disabled={busy || !preview || preview.total === 0 || confirming}>Apply migration</button>
           {msg && <span style={{ fontSize: '0.85rem', marginLeft: '0.5rem' }}>{msg}</span>}
         </div>
       </div>
