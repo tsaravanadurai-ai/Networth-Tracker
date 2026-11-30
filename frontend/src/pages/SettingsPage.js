@@ -5,6 +5,7 @@ import api from '../utils/api';
 import GoldPricePage from './GoldPricePage';
 import FamilyPage from './FamilyPage';
 import PasswordPage from './PasswordPage';
+import ReclassifyPage from './ReclassifyPage';
 import './household.css';
 
 // Settings groups the pages you don't need every day: gold prices, family access and your password.
@@ -23,6 +24,7 @@ function SettingsPage() {
   const sections = [
     ...(can(user, 'gold') ? [['gold', 'Gold Prices']] : []),
     ...(isHead ? [['family', 'Family']] : []),
+    ...(isHead ? [['tools', 'Tools']] : []),
     ['password', 'Password'],
   ];
   if (!sections.some(([id]) => id === section)) return <Navigate to={'/settings/' + sections[0][0]} replace />;
@@ -43,6 +45,7 @@ function SettingsPage() {
         </div>
       ))}
       {section === 'family' && <FamilyPage />}
+      {section === 'tools' && isHead && <ReclassifyPage />}
       {section === 'password' && <PasswordPage />}
     </div>
   );

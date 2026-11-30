@@ -25,6 +25,58 @@ router.get('/debt-categories', (req, res) => {
   res.json(DEBT_CATEGORIES);
 });
 
+// Distinct categories actually present in the data, with row counts.
+router.get('/distinct-categories', async (req, res) => {
+  try {
+    const db = getDb();
+    const rows = (await db.execute(
+      'SELECT category, COUNT(*) as count FROM monthly_entries GROUP BY category ORDER BY category'
+    )).rows;
+    res.json(rows);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Build the WHERE clause shared by reclassify preview and apply.
+function reclassifyFilter(from, memberId, fromYear) {
+  let where = 'category = ?';
+  const args = [from];
+  if (memberId && memberId !== 'all') { where += ' AND family_member_id = ?'; args.push(parseInt(memberId)); }
+  if (fromYear) { where += ' AND year >= ?'; args.push(parseInt(fromYear)); }
+  return { where, args };
+}
+
+// Preview how many entries a reclassify would affect, broken down by year.
+router.get('/reclassify-preview', async (req, res) => {
+  try {
+    const { from, memberId, fromYear } = req.query;
+    if (!from) return res.status(400).json({ error: 'from category is required' });
+    const db = getDb();
+    const { where, args } = reclassifyFilter(from, memberId, fromYear);
+    const rows = (await db.execute({
+      sql: `SELECT year, COUNT(*) as count FROM monthly_entries WHERE ${where} GROUP BY year ORDER BY year`,
+      args
+    })).rows;
+    res.json({ total: rows.reduce((s, r) => s + r.count, 0), byYear: rows });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Bulk reclassify: move every matching entry from one category to another.
+router.post('/reclassify', async (req, res) => {
+  try {
+    if (req.user.role !== 'head') return res.status(403).json({ error: 'Only the head of the family can reclassify categories' });
+    const { from, to, memberId, fromYear } = req.body;
+    if (!from || !to) return res.status(400).json({ error: 'from and to categories are required' });
+    if (from === to) return res.status(400).json({ error: 'from and to categories are the same' });
+    const db = getDb();
+    const { where, args } = reclassifyFilter(from, memberId, fromYear);
+    const result = await db.execute({
+      sql: `UPDATE monthly_entries SET category = ?, updated_at = CURRENT_TIMESTAMP WHERE ${where}`,
+      args: [to, ...args]
+    });
+    res.json({ message: `Reclassified ${result.rowsAffected} entries from "${from}" to "${to}"`, count: result.rowsAffected });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 router.get('/:memberId/:year/:month', async (req, res) => {
   try {
     const { memberId, year, month } = req.params;
