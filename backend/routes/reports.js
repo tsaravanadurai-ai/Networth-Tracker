@@ -9,6 +9,29 @@ function isDebtCategory(category) {
   return category.toLowerCase().includes('loan') || category.toLowerCase().includes('debt');
 }
 
+function isHousingLoan(category) {
+  const c = category.toLowerCase();
+  return c.includes('home loan') || c.includes('housing loan') || c.includes('house loan');
+}
+
+function isRealEstate(category) {
+  const c = category.toLowerCase();
+  return c.includes('real estate') || c.includes('property');
+}
+
+// Net the outstanding housing loan into the Real Estate value for a month's
+// class map (keys -> { invested, currentValue, isDebt }). The housing loan is
+// then removed as its own class so net worth is not reduced twice.
+function applyHousingLoanToRealEstate(classes) {
+  let housing = 0;
+  Object.entries(classes).forEach(([c, d]) => { if (isHousingLoan(c)) housing += Math.abs(d.currentValue); });
+  if (housing <= 0) return;
+  const reKey = Object.keys(classes).find(c => isRealEstate(c));
+  if (!reKey) return; // keep the loan as debt if there is no real estate to offset
+  classes[reKey].currentValue -= housing;
+  Object.keys(classes).forEach(c => { if (isHousingLoan(c)) delete classes[c]; });
+}
+
 function getMonthName(month) {
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return months[month - 1] || '';
@@ -338,6 +361,9 @@ router.get('/asset-class-trend', async (req, res) => {
         }
       });
     }
+
+    // Fold the outstanding housing loan into Real Estate for each month
+    Object.values(monthMap).forEach(row => applyHousingLoanToRealEstate(row.classes));
 
     const months = Object.values(monthMap).sort((a, b) => a.year !== b.year ? a.year - b.year : a.month - b.month);
 

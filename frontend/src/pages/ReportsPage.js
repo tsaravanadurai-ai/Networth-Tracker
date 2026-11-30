@@ -12,6 +12,16 @@ function isDebtCategory(cat) {
   return DEBT_CATEGORIES.includes(cat) || cat.toLowerCase().includes('loan') || cat.toLowerCase().includes('debt');
 }
 
+function isHousingLoan(cat) {
+  const c = cat.toLowerCase();
+  return c.includes('home loan') || c.includes('housing loan') || c.includes('house loan');
+}
+
+function isRealEstate(cat) {
+  const c = cat.toLowerCase();
+  return c.includes('real estate') || c.includes('property');
+}
+
 function ReportsPage() {
   const [trendData, setTrendData] = useState(null);
   const [assetTrend, setAssetTrend] = useState(null);
@@ -327,6 +337,16 @@ function ReportsPage() {
         currentValue: summary.consolidated.goldCurrentValue || 0,
         isDebt: false
       };
+    }
+    // Reduce Real Estate by the outstanding housing loan, then drop the loan as
+    // its own line so net worth is not reduced twice.
+    const housingTotal = Object.keys(classMap)
+      .filter(c => isHousingLoan(c))
+      .reduce((sum, c) => sum + Math.abs(classMap[c].currentValue), 0);
+    const reKey = Object.keys(classMap).find(c => isRealEstate(c));
+    if (housingTotal > 0 && reKey) {
+      classMap[reKey].currentValue -= housingTotal;
+      Object.keys(classMap).forEach(c => { if (isHousingLoan(c)) delete classMap[c]; });
     }
     return classMap;
   })() : null;
