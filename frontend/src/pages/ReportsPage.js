@@ -352,25 +352,44 @@ function ReportsPage() {
   })() : null;
 
   // Unique color per asset class, consistent across every chart and table below.
-  // Hues are spread evenly around the wheel (so no two classes look alike), with
-  // alternating lightness/saturation to separate neighbouring hues. Keyed by class
-  // name, so a class keeps its color regardless of sort order in any given view.
+  // Curated to be mutually distinct: only one green, with black and grey used so
+  // similar hues aren't repeated. Assigned by sorted class name, so a class keeps
+  // its color regardless of sort order in any given view.
+  const ASSET_PALETTE = [
+    '#E6194B', // crimson
+    '#F58231', // orange
+    '#FFD700', // gold / yellow
+    '#3CB44B', // green (only one)
+    '#42D4F4', // cyan
+    '#4363D8', // blue
+    '#911EB4', // purple
+    '#F032E6', // magenta
+    '#9A6324', // brown
+    '#000000', // black
+    '#808080', // grey
+    '#000075', // navy
+    '#008080', // teal
+    '#BFEF45', // lime (spare, if more classes appear)
+    '#FABEBE', // light pink (spare)
+    '#469990', // slate teal (spare)
+  ];
+  const hexToRgba = (hex, a) => {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+  };
   const assetColorMap = (() => {
     const names = new Set();
     if (assetTrend && assetTrend.assetClasses) assetTrend.assetClasses.forEach(c => { if (!assetTrend.isDebt[c]) names.add(c); });
     if (assetClassData) Object.entries(assetClassData).forEach(([c, d]) => { if (!d.isDebt) names.add(c); });
     const list = Array.from(names).sort();
-    const N = Math.max(list.length, 1);
     const map = {};
     list.forEach((cat, i) => {
-      const hue = Math.round((i * 360) / N);
-      const sat = 62 + (i % 3) * 10;   // 62 / 72 / 82
-      const light = 45 + (i % 2) * 13; // 45 / 58
-      map[cat] = { solid: `hsl(${hue}, ${sat}%, ${light}%)`, fill: `hsla(${hue}, ${sat}%, ${light}%, 0.15)` };
+      const hex = ASSET_PALETTE[i % ASSET_PALETTE.length];
+      map[cat] = { solid: hex, fill: hexToRgba(hex, 0.12) };
     });
     return map;
   })();
-  const assetColor = (cat) => assetColorMap[cat] || { solid: '#9CA3AF', fill: 'rgba(156,163,175,0.15)' };
+  const assetColor = (cat) => assetColorMap[cat] || { solid: '#9CA3AF', fill: 'rgba(156,163,175,0.12)' };
 
   const assetClassChartData = assetClassData ? (() => {
     const cats = Object.entries(assetClassData).filter(([_, d]) => !d.isDebt && d.currentValue > 0);
@@ -406,16 +425,27 @@ function ReportsPage() {
              totalChangePct: totalPrev > 0 ? ((totalCurr - totalPrev) / totalPrev) * 100 : null };
   })();
 
-  // Line chart: each asset class value across all months
+  // Line chart: each asset class value across all months, series ordered by the
+  // latest month's value (largest first) so the legend reads top-down.
   const assetTrendChartData = (assetTrend && assetTrend.months.length > 0) ? {
     labels: assetTrend.months.map(m => m.label),
-    datasets: assetTrend.assetClasses.filter(c => !assetTrend.isDebt[c]).map((cat, i) => ({
+    datasets: assetTrend.assetClasses
+      .filter(c => !assetTrend.isDebt[c])
+      .map(cat => {
+        const last = assetTrend.months[assetTrend.months.length - 1];
+        return { cat, latest: (last && last.classes[cat]) ? last.classes[cat].currentValue : 0 };
+      })
+      .sort((a, b) => b.latest - a.latest)
+      .map(({ cat }) => ({
       label: cat,
       data: assetTrend.months.map(m => m.classes[cat] ? m.classes[cat].currentValue : 0),
       borderColor: assetColor(cat).solid,
-      backgroundColor: assetColor(cat).fill,
+      backgroundColor: assetColor(cat).solid,
+      fill: false,
+      borderWidth: 2.5,
       tension: 0.3,
-      pointRadius: 2,
+      pointRadius: 1.5,
+      pointHoverRadius: 4,
     }))
   } : null;
 
@@ -742,7 +772,7 @@ function ReportsPage() {
                   </table>
                 </div>
                 {assetTrendChartData && assetTrend.months.length > 1 && (
-                  <div className="chart-container" style={{ height: '320px', marginTop: '1.5rem' }}>
+                  <div className="chart-container" style={{ height: '560px', marginTop: '1.5rem' }}>
                     <Line
                       data={assetTrendChartData}
                       options={{
