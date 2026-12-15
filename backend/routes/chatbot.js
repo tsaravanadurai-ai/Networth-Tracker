@@ -429,6 +429,11 @@ router.get('/ai-test', async (req, res) => {
     if (provider === 'groq') {
       const model = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
       out.model = model;
+      // list available models so we can pick a valid one
+      try {
+        const lr = await fetch('https://api.groq.com/openai/v1/models', { headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}` } });
+        if (lr.ok) { const ld = await lr.json(); out.models = (ld.data || []).map(m => m.id).filter(id => !/whisper|tts|guard|vision|prompt/i.test(id)); }
+      } catch (e) {}
       const gr = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${process.env.GROQ_API_KEY}` },
         body: JSON.stringify({ model, messages: [{ role: 'user', content: 'In one short sentence, what is 2+2?' }], max_tokens: 50 }),
