@@ -330,7 +330,7 @@ async function askGroq(question, passages) {
   if (!key) return null;
   const p = buildPrompt(question, passages);
   if (!p) return null;
-  const model = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+  const model = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20000);
@@ -427,7 +427,7 @@ router.get('/ai-test', async (req, res) => {
   const t0 = Date.now();
   try {
     if (provider === 'groq') {
-      const model = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+      const model = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
       out.model = model;
       // list available models so we can pick a valid one
       try {
