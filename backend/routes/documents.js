@@ -2,6 +2,7 @@ const express = require('express');
 const multer = require('multer');
 const { getDb } = require('../db');
 const { authenticateToken } = require('../middleware/auth');
+const { extractText } = require('../extractText');
 
 const router = express.Router();
 router.use(authenticateToken);
@@ -33,9 +34,10 @@ router.post('/', upload.single('file'), async (req, res) => {
     if (!title || !title.trim()) return res.status(400).json({ error: 'Title is required' });
     const db = getDb();
     const base64 = req.file.buffer.toString('base64');
+    const contentText = await extractText(req.file.buffer, req.file.mimetype, req.file.originalname);
     await db.execute({
-      sql: `INSERT INTO documents (title, category, file_name, mime_type, file_size, file_data, notes, member_id, uploaded_by)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      sql: `INSERT INTO documents (title, category, file_name, mime_type, file_size, file_data, notes, member_id, uploaded_by, content_text)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         title.trim(),
         (category || '').trim(),
@@ -46,6 +48,7 @@ router.post('/', upload.single('file'), async (req, res) => {
         (notes || '').trim(),
         member_id ? parseInt(member_id) : null,
         req.user.username || '',
+        contentText,
       ],
     });
     res.json({ message: 'Document uploaded' });
@@ -92,6 +95,24 @@ router.delete('/:id', async (req, res) => {
     const db = getDb();
     await db.execute({ sql: 'DELETE FROM documents WHERE id = ?', args: [parseInt(req.params.id)] });
     res.json({ message: 'Document deleted' });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Re-extract searchable text for existing documents that have none yet.
+router.post('/reindex', async (req, res) => {
+  try {
+    const db = getDb();
+    const rows = (await db.execute("SELECT id, file_name, mime_type, file_data FROM documents WHERE content_text IS NULL OR content_text = ''")).rows;
+    let updated = 0;
+    for (const d of rows) {
+      const buffer = Buffer.from(d.file_data, 'base64');
+      const text = await extractText(buffer, d.mime_type, d.file_name);
+      if (text) {
+        await db.execute({ sql: 'UPDATE documents SET content_text = ? WHERE id = ?', args: [text, d.id] });
+        updated++;
+      }
+    }
+    res.json({ message: `Reindexed ${updated} of ${rows.length} document(s)`, updated, scanned: rows.length });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

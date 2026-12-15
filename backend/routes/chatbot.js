@@ -204,19 +204,39 @@ router.post('/ask', async (req, res) => {
 
     // Document questions first
     if (/\bdocuments?\b|\bfile\b|\bcertificate\b|\bpolicy\b|\bpapers?\b/.test(q)) {
-      const docs = (await db.execute('SELECT title, category, file_name FROM documents ORDER BY created_at DESC')).rows;
+      const docs = (await db.execute('SELECT title, category, file_name, content_text FROM documents ORDER BY created_at DESC')).rows;
       if (docs.length === 0) return res.json({ answer: 'No documents are stored yet. Upload them in the Documents tab.' });
-      // keyword search beyond the generic words
-      const stop = new Set(['do', 'i', 'have', 'a', 'an', 'the', 'any', 'show', 'me', 'my', 'our', 'document', 'documents', 'file', 'files', 'stored', 'is', 'there', 'for', 'of', 'please', 'find', 'get', 'where']);
+      // keyword search over titles, categories, notes AND the extracted file text
+      const stop = new Set(['do', 'i', 'have', 'a', 'an', 'the', 'any', 'show', 'me', 'my', 'our', 'document', 'documents', 'file', 'files', 'stored', 'is', 'there', 'for', 'of', 'please', 'find', 'get', 'where', 'what', 'whats', 'number', 'details', 'detail', 'about', 'in', 'on', 'read', 'tell', 'does', 'say']);
       const terms = q.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !stop.has(w));
-      let matches = docs;
-      if (terms.length) {
-        matches = docs.filter(d => terms.some(t => (d.title + ' ' + (d.category || '') + ' ' + d.file_name).toLowerCase().includes(t)));
-      }
+
+      // Pull a short snippet of surrounding text where a term appears in the content.
+      const snippetFor = (text, ts) => {
+        if (!text) return '';
+        const lower = text.toLowerCase();
+        for (const t of ts) {
+          const i = lower.indexOf(t);
+          if (i >= 0) {
+            const start = Math.max(0, i - 60), end = Math.min(text.length, i + t.length + 80);
+            return (start > 0 ? '…' : '') + text.slice(start, end).trim() + (end < text.length ? '…' : '');
+          }
+        }
+        return '';
+      };
+
+      let matches = docs.map(d => {
+        const hay = (d.title + ' ' + (d.category || '') + ' ' + d.file_name + ' ' + (d.content_text || '')).toLowerCase();
+        const hit = terms.length === 0 || terms.some(t => hay.includes(t));
+        const inContent = terms.some(t => (d.content_text || '').toLowerCase().includes(t));
+        return { d, hit, snippet: inContent ? snippetFor(d.content_text, terms) : '' };
+      }).filter(x => x.hit);
+
       if (matches.length === 0) {
         return res.json({ answer: `No documents match that. You have ${docs.length} stored: ${docs.slice(0, 10).map(d => d.title).join(', ')}${docs.length > 10 ? '…' : ''}.` });
       }
-      const list = matches.slice(0, 15).map(d => `• ${d.title}${d.category ? ` (${d.category})` : ''}`).join('\n');
+      const list = matches.slice(0, 10).map(x =>
+        `• ${x.d.title}${x.d.category ? ` (${x.d.category})` : ''}` + (x.snippet ? `\n   “${x.snippet}”` : '')
+      ).join('\n');
       return res.json({ answer: `${matches.length} document${matches.length > 1 ? 's' : ''} found:\n${list}\n\nOpen the Documents tab to view or download them.` });
     }
 

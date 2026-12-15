@@ -173,6 +173,10 @@ async function initializeDatabase() {
 
   await initFamilyAccess(db);
 
+  // Extracted, searchable text of each document (filled on upload when possible).
+  const docCols = (await db.execute('PRAGMA table_info(documents)')).rows.map(r => r.name);
+  if (!docCols.includes('content_text')) await db.execute('ALTER TABLE documents ADD COLUMN content_text TEXT DEFAULT \'\'');
+
   console.log('Database initialized (Turso)');
 }
 
