@@ -11,6 +11,8 @@ import ExtrasPage from './pages/ExtrasPage';
 import SharesPage from './pages/SharesPage';
 import HouseholdPage from './pages/HouseholdPage';
 import SettingsPage from './pages/SettingsPage';
+import DocumentsPage from './pages/DocumentsPage';
+import ChatbotPage from './pages/ChatbotPage';
 import PendingPage from './pages/PendingPage';
 
 function ProtectedRoute({ children }) {
@@ -80,6 +82,8 @@ function AppRoutes() {
       <Route path="/reports" element={page('reports', <ReportsPage />)} />
       <Route path="/shares" element={page('shares', <SharesPage />)} />
       <Route path="/extras" element={page('extras', <ExtrasPage />)} />
+      <Route path="/documents" element={page('documents', <DocumentsPage />)} />
+      <Route path="/assistant" element={page('assistant', <ChatbotPage />)} />
       <Route path="/home" element={page('home', <HouseholdPage />)} />
       {['/settings', '/settings/:section'].map(path => (
         <Route key={path} path={path} element={page(null, <SettingsPage />)} />

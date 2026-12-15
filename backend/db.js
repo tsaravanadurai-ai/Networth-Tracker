@@ -135,6 +135,20 @@ async function initializeDatabase() {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (family_member_id) REFERENCES family_members(id)
     );
+
+    CREATE TABLE IF NOT EXISTS documents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      category TEXT DEFAULT '',
+      file_name TEXT NOT NULL,
+      mime_type TEXT DEFAULT '',
+      file_size INTEGER DEFAULT 0,
+      file_data TEXT NOT NULL,
+      notes TEXT DEFAULT '',
+      member_id INTEGER,
+      uploaded_by TEXT DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   const memberCount = await db.execute('SELECT COUNT(*) as count FROM family_members');

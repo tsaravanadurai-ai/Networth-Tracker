@@ -71,7 +71,7 @@ export function can(user, tab, level = 'view') {
 }
 
 // The menu order, used to pick where to send someone who can't open a page.
-export const TAB_ROUTES = [['dashboard', '/'], ['home', '/home'], ['entries', '/entry'], ['reports', '/reports'], ['shares', '/shares'], ['extras', '/extras']];
+export const TAB_ROUTES = [['dashboard', '/'], ['home', '/home'], ['entries', '/entry'], ['reports', '/reports'], ['shares', '/shares'], ['extras', '/extras'], ['documents', '/documents'], ['assistant', '/assistant']];
 
 export function useAuth() {
   return useContext(AuthContext);

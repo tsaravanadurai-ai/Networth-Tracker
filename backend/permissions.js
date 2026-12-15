@@ -9,11 +9,13 @@ const TABS = {
   shares: { label: 'Shares', levels: ['none', 'view', 'edit'] },
   extras: { label: 'Gold/Bank/Debt', levels: ['none', 'view', 'edit'] },
   gold: { label: 'Gold Prices', levels: ['none', 'view', 'edit'] },
+  documents: { label: 'Documents', levels: ['none', 'view', 'edit'] },
+  assistant: { label: 'Assistant', levels: ['none', 'view'] },
 };
 const RANK = { none: 0, view: 1, edit: 2 };
 
 // What a newly approved login gets: full use of Home, view-only for the rest.
-const NEW_LOGIN_PERMS = { home: 'edit', dashboard: 'view', entries: 'view', reports: 'view', shares: 'view', extras: 'view', gold: 'view' };
+const NEW_LOGIN_PERMS = { home: 'edit', dashboard: 'view', entries: 'view', reports: 'view', shares: 'view', extras: 'view', gold: 'view', documents: 'view', assistant: 'view' };
 
 function fullPerms() {
   const p = {};
@@ -56,6 +58,8 @@ function checkApi(perms, baseUrl, method) {
       return need('entries');
     case '/api/gold': // prices are shared reference data; changing them needs edit
       return read ? null : need('gold');
+    case '/api/documents': return need('documents');
+    case '/api/chatbot': return at(perms, 'assistant', 'view') ? null : noAccess;
     default: return null;
   }
 }

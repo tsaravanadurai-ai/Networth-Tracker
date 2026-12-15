@@ -12,6 +12,8 @@ const extrasRoutes = require('./routes/extras');
 const sharesRoutes = require('./routes/shares');
 const householdRoutes = require('./routes/household');
 const familyRoutes = require('./routes/family');
+const documentsRoutes = require('./routes/documents');
+const chatbotRoutes = require('./routes/chatbot');
 
 const { startGoldPriceCron } = require('./cron/goldPriceFetcher');
 
@@ -39,6 +41,8 @@ app.use('/api/extras', extrasRoutes);
 app.use('/api/shares', sharesRoutes);
 app.use('/api/household', householdRoutes);
 app.use('/api/family', familyRoutes);
+app.use('/api/documents', documentsRoutes);
+app.use('/api/chatbot', chatbotRoutes);
 
 app.get('/api/version', (req, res) => {
   res.json({ version: APP_VERSION });
