@@ -419,49 +419,6 @@ router.get('/status', (req, res) => {
   res.json({ aiEnabled: !!provider, provider: provider || 'none' });
 });
 
-// Diagnostic: times the active provider with a trivial prompt. Never returns the key.
-router.get('/ai-test', async (req, res) => {
-  const provider = aiProvider();
-  if (!provider) return res.json({ ok: false, reason: 'no AI key set' });
-  const out = { provider, build: 'diag5' };
-  const t0 = Date.now();
-  try {
-    if (provider === 'groq') {
-      const model = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
-      out.model = model;
-      // list available models so we can pick a valid one
-      try {
-        const lr = await fetch('https://api.groq.com/openai/v1/models', { headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}` } });
-        if (lr.ok) { const ld = await lr.json(); out.models = (ld.data || []).map(m => m.id).filter(id => !/whisper|tts|guard|vision|prompt/i.test(id)); }
-      } catch (e) {}
-      const gr = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${process.env.GROQ_API_KEY}` },
-        body: JSON.stringify({ model, messages: [{ role: 'user', content: 'In one short sentence, what is 2+2?' }], max_tokens: 50 }),
-      });
-      out.ms = Date.now() - t0;
-      const d = await gr.json();
-      out.status = gr.status;
-      out.text = (d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content || '').slice(0, 120);
-      out.err = d.error && (d.error.message || JSON.stringify(d.error)).slice(0, 200);
-    } else {
-      const model = process.env.GEMINI_MODEL || GEMINI_MODEL;
-      out.model = model;
-      const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: 'In one short sentence, what is 2+2?' }] }], generationConfig: { maxOutputTokens: 800, thinkingConfig: { thinkingBudget: 0 } } }),
-      });
-      out.ms = Date.now() - t0;
-      const d = await gr.json();
-      out.status = gr.status;
-      const c = d.candidates && d.candidates[0];
-      const parts = c && c.content && c.content.parts;
-      out.text = (Array.isArray(parts) ? parts.map(p => p.text || '').join('') : '').slice(0, 120);
-      out.err = d.error && d.error.message && d.error.message.slice(0, 200);
-    }
-  } catch (e) { out.exception = e.message; }
-  res.json(out);
-});
-
 router.post('/ask', async (req, res) => {
   try {
     const question = (req.body.question || '').toString().trim();
