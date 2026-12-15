@@ -194,26 +194,45 @@ function answer(q, f) {
 // Search documents by title, category, file name and extracted content.
 // explicit=true → the user clearly asked about documents (give feedback even on no match).
 // explicit=false → used as a fallback; returns null unless there's a real content hit.
+// Common words that shouldn't drive a document search (otherwise "are", "how"
+// etc. match filler text everywhere and return the wrong passage).
+const STOP = new Set(['do', 'i', 'have', 'has', 'had', 'a', 'an', 'the', 'any', 'show', 'me', 'my', 'our', 'us', 'we',
+  'document', 'documents', 'file', 'files', 'stored', 'is', 'am', 'are', 'was', 'were', 'be', 'been', 'being',
+  'there', 'their', 'for', 'of', 'please', 'find', 'got', 'get', 'where', 'what', 'whats', 'number', 'numbers',
+  'details', 'detail', 'about', 'in', 'into', 'on', 'at', 'read', 'tell', 'told', 'does', 'did', 'say', 'said',
+  'to', 'and', 'or', 'can', 'could', 'would', 'should', 'you', 'your', 'yours', 'it', 'its', 'this', 'that', 'these',
+  'those', 'how', 'when', 'who', 'whom', 'why', 'which', 'will', 'with', 'from', 'by', 'as', 'if', 'so', 'than',
+  'then', 'also', 'much', 'many', 'lot', 'per', 'all', 'some', 'may', 'might', 'must', 'shall', 'our']);
+
+// Pick the passage where the most query terms appear together, so the snippet
+// lands on the answer rather than the first stray word.
+function bestSnippet(text, terms) {
+  if (!text || terms.length === 0) return '';
+  const lower = text.toLowerCase();
+  const positions = [];
+  for (const t of terms) {
+    let i = lower.indexOf(t);
+    while (i >= 0 && positions.length < 4000) { positions.push(i); i = lower.indexOf(t, i + 1); }
+  }
+  if (positions.length === 0) return '';
+  const WIN = 220;
+  let best = null;
+  for (const pos of positions) {
+    const wStart = Math.max(0, pos - 30);
+    const wEnd = Math.min(text.length, pos + WIN);
+    const window = lower.slice(wStart, wEnd);
+    const score = terms.reduce((n, t) => n + (window.includes(t) ? 1 : 0), 0);
+    if (!best || score > best.score || (score === best.score && pos < best.pos)) best = { pos, score, wStart, wEnd };
+  }
+  const start = Math.max(0, best.wStart - 10);
+  const end = Math.min(text.length, best.wEnd);
+  return (start > 0 ? '…' : '') + text.slice(start, end).trim() + (end < text.length ? '…' : '');
+}
+
 async function searchDocuments(db, q, explicit) {
   const docs = (await db.execute('SELECT title, category, file_name, content_text FROM documents ORDER BY created_at DESC')).rows;
   if (docs.length === 0) return explicit ? 'No documents are stored yet. Upload them in the Documents tab.' : null;
-  const stop = new Set(['do', 'i', 'have', 'a', 'an', 'the', 'any', 'show', 'me', 'my', 'our', 'document', 'documents',
-    'file', 'files', 'stored', 'is', 'there', 'for', 'of', 'please', 'find', 'get', 'where', 'what', 'whats', 'number',
-    'details', 'detail', 'about', 'in', 'on', 'read', 'tell', 'does', 'say', 'to', 'and', 'can', 'you', 'it']);
-  const terms = q.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !stop.has(w));
-
-  const snippetFor = (text, ts) => {
-    if (!text) return '';
-    const lower = text.toLowerCase();
-    for (const t of ts) {
-      const i = lower.indexOf(t);
-      if (i >= 0) {
-        const start = Math.max(0, i - 60), end = Math.min(text.length, i + t.length + 80);
-        return (start > 0 ? '…' : '') + text.slice(start, end).trim() + (end < text.length ? '…' : '');
-      }
-    }
-    return '';
-  };
+  const terms = q.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !STOP.has(w));
 
   if (terms.length === 0) {
     if (!explicit) return null;
@@ -221,11 +240,12 @@ async function searchDocuments(db, q, explicit) {
   }
 
   const matches = docs.map(d => {
-    const hay = (d.title + ' ' + (d.category || '') + ' ' + d.file_name + ' ' + (d.content_text || '')).toLowerCase();
-    const hit = terms.some(t => hay.includes(t));
-    const inContent = terms.some(t => (d.content_text || '').toLowerCase().includes(t));
-    return { d, hit, snippet: inContent ? snippetFor(d.content_text, terms) : '' };
-  }).filter(x => x.hit);
+    const content = (d.content_text || '').toLowerCase();
+    const meta = (d.title + ' ' + (d.category || '') + ' ' + d.file_name).toLowerCase();
+    const contentHits = terms.filter(t => content.includes(t)).length;
+    const metaHits = terms.filter(t => meta.includes(t)).length;
+    return { d, score: contentHits * 2 + metaHits, snippet: contentHits ? bestSnippet(d.content_text, terms) : '' };
+  }).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
 
   if (matches.length === 0) {
     if (!explicit) return null;
