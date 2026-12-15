@@ -5,6 +5,7 @@ const { authenticateToken } = require('../middleware/auth');
 const router = express.Router();
 router.use(authenticateToken);
 
+const GEMINI_MODEL = 'gemini-flash-latest'; // self-updating free Flash alias
 const MONTHS = ['', 'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -283,7 +284,7 @@ async function retrievePassages(db, q, limit = 3) {
 async function askGemini(question, passages) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return null;
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const model = process.env.GEMINI_MODEL || GEMINI_MODEL;
   const context = passages.filter(p => p.chunk).map(p => `[${p.title}${p.category ? ' — ' + p.category : ''}]\n${p.chunk}`).join('\n\n');
   if (!context) return null;
   const prompt = `You are a helpful assistant inside a family's personal app. Answer the user's question using ONLY the document excerpts below. Be concise and direct — give the specific answer, not a summary of the whole document. Use ₹ for rupee amounts. If the answer is not in the excerpts, say you couldn't find it in the stored documents.\n\nQuestion: ${question}\n\nDocument excerpts:\n${context}`;
@@ -356,36 +357,25 @@ async function documentAnswer(db, q, explicit) {
 
 // Whether AI answers are enabled (a Gemini key is configured).
 router.get('/status', (req, res) => {
-  res.json({ aiEnabled: !!process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || 'gemini-2.5-flash' });
+  res.json({ aiEnabled: !!process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || GEMINI_MODEL });
 });
 
 // Diagnostic: confirms the Gemini key works and lists usable models. Never returns the key.
 router.get('/ai-test', async (req, res) => {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return res.json({ ok: false, reason: 'no GEMINI_API_KEY set' });
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-  const out = { model };
-  try {
-    const lr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${key}`);
-    out.listStatus = lr.status;
-    if (lr.ok) {
-      const ld = await lr.json();
-      out.models = (ld.models || [])
-        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
-        .map(m => m.name.replace('models/', ''));
-    } else {
-      out.listError = (await lr.text()).slice(0, 300);
-    }
-  } catch (e) { out.listException = e.message; }
-  try {
-    const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with the word OK.' }] }] }),
-    });
-    out.genStatus = gr.status;
-    const gt = await gr.text();
-    out.genBody = gt.slice(0, 300);
-  } catch (e) { out.genException = e.message; }
+  const out = { configured: process.env.GEMINI_MODEL || GEMINI_MODEL };
+  const candidates = [process.env.GEMINI_MODEL || GEMINI_MODEL, 'gemini-flash-latest', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
+  out.probe = {};
+  for (const m of [...new Set(candidates)]) {
+    try {
+      const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${key}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with the word OK.' }] }] }),
+      });
+      out.probe[m] = gr.status;
+    } catch (e) { out.probe[m] = 'ERR ' + e.message; }
+  }
   res.json(out);
 });
 
