@@ -290,16 +290,16 @@ async function askGemini(question, passages) {
   const prompt = `You are a helpful assistant inside a family's personal app. Answer the user's question using ONLY the document excerpts below. Be concise and direct — give the specific answer, not a summary of the whole document. Use ₹ for rupee amounts. If the answer is not in the excerpts, say you couldn't find it in the stored documents.\n\nQuestion: ${question}\n\nDocument excerpts:\n${context}`;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
-    // Flash is a "thinking" model: give it enough output budget that reasoning
-    // tokens don't starve the answer (a small cap yields finishReason MAX_TOKENS
-    // with empty text). Keep the visible answer itself short via the prompt.
+    const timer = setTimeout(() => controller.abort(), 25000);
+    // Flash is a "thinking" model and its reasoning on a full document prompt
+    // can take 30s+. For a simple extract-the-answer task that's unnecessary, so
+    // we disable thinking (thinkingBudget: 0) to keep responses fast.
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 2048 },
+        generationConfig: { temperature: 0.2, maxOutputTokens: 800, thinkingConfig: { thinkingBudget: 0 } },
       }),
       signal: controller.signal,
     });
@@ -368,12 +368,14 @@ router.get('/ai-test', async (req, res) => {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return res.json({ ok: false, reason: 'no GEMINI_API_KEY set' });
   const model = process.env.GEMINI_MODEL || GEMINI_MODEL;
-  const out = { model, build: 'diag3' };
+  const out = { model, build: 'diag4' };
+  const t0 = Date.now();
   try {
     const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: 'In one short sentence, what is 2+2?' }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 2048 } }),
+      body: JSON.stringify({ contents: [{ parts: [{ text: 'In one short sentence, what is 2+2?' }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 800, thinkingConfig: { thinkingBudget: 0 } } }),
     });
+    out.ms = Date.now() - t0;
     const raw = await gr.text();
     out.status = gr.status;
     let d = {};
