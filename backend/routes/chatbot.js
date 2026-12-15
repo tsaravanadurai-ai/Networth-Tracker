@@ -290,21 +290,24 @@ async function askGemini(question, passages) {
   const prompt = `You are a helpful assistant inside a family's personal app. Answer the user's question using ONLY the document excerpts below. Be concise and direct — give the specific answer, not a summary of the whole document. Use ₹ for rupee amounts. If the answer is not in the excerpts, say you couldn't find it in the stored documents.\n\nQuestion: ${question}\n\nDocument excerpts:\n${context}`;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20000);
+    const timer = setTimeout(() => controller.abort(), 30000);
+    // Flash is a "thinking" model: give it enough output budget that reasoning
+    // tokens don't starve the answer (a small cap yields finishReason MAX_TOKENS
+    // with empty text). Keep the visible answer itself short via the prompt.
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 500 },
+        generationConfig: { temperature: 0.2, maxOutputTokens: 2048 },
       }),
       signal: controller.signal,
     });
     clearTimeout(timer);
     if (!res.ok) return null;
     const data = await res.json();
-    const text = data.candidates && data.candidates[0] && data.candidates[0].content
-      && data.candidates[0].content.parts && data.candidates[0].content.parts.map(p => p.text || '').join('').trim();
+    const parts = data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
+    const text = Array.isArray(parts) ? parts.map(p => p.text || '').join('').trim() : '';
     return text || null;
   } catch (e) {
     return null;
