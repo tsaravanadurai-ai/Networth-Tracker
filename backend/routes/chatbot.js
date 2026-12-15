@@ -368,24 +368,26 @@ router.get('/ai-test', async (req, res) => {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return res.json({ ok: false, reason: 'no GEMINI_API_KEY set' });
   const model = process.env.GEMINI_MODEL || GEMINI_MODEL;
-  const out = { model };
-  const trials = {
-    base: { maxOutputTokens: 500 },
-    bigger: { maxOutputTokens: 2048 },
-    nothink: { maxOutputTokens: 2048, thinkingConfig: { thinkingBudget: 0 } },
-  };
-  for (const [name, cfg] of Object.entries(trials)) {
-    try {
-      const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: 'In one short sentence, what is 2+2?' }] }], generationConfig: cfg }),
-      });
-      const d = await gr.json();
-      const c = d.candidates && d.candidates[0];
-      const text = c && c.content && c.content.parts && c.content.parts.map(p => p.text || '').join('');
-      out[name] = { status: gr.status, finishReason: c && c.finishReason, hasText: !!(text && text.trim()), text: (text || '').slice(0, 80), err: d.error && d.error.message && d.error.message.slice(0, 120) };
-    } catch (e) { out[name] = { exception: e.message }; }
-  }
+  const out = { model, build: 'diag3' };
+  try {
+    const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: 'In one short sentence, what is 2+2?' }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 2048 } }),
+    });
+    const raw = await gr.text();
+    out.status = gr.status;
+    let d = {};
+    try { d = JSON.parse(raw); } catch (e) {}
+    const c = d.candidates && d.candidates[0];
+    const parts = c && c.content && c.content.parts;
+    const text = Array.isArray(parts) ? parts.map(p => p.text || '').join('') : '';
+    out.finishReason = c && c.finishReason;
+    out.hasText = !!(text && text.trim());
+    out.text = text.slice(0, 120);
+    out.usage = d.usageMetadata;
+    out.err = d.error && d.error.message && d.error.message.slice(0, 200);
+    if (!c) out.rawHead = raw.slice(0, 200);
+  } catch (e) { out.exception = e.message; }
   res.json(out);
 });
 
