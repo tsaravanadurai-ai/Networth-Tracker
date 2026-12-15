@@ -364,17 +364,24 @@ router.get('/status', (req, res) => {
 router.get('/ai-test', async (req, res) => {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return res.json({ ok: false, reason: 'no GEMINI_API_KEY set' });
-  const out = { configured: process.env.GEMINI_MODEL || GEMINI_MODEL };
-  const candidates = [process.env.GEMINI_MODEL || GEMINI_MODEL, 'gemini-flash-latest', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
-  out.probe = {};
-  for (const m of [...new Set(candidates)]) {
+  const model = process.env.GEMINI_MODEL || GEMINI_MODEL;
+  const out = { model };
+  const trials = {
+    base: { maxOutputTokens: 500 },
+    bigger: { maxOutputTokens: 2048 },
+    nothink: { maxOutputTokens: 2048, thinkingConfig: { thinkingBudget: 0 } },
+  };
+  for (const [name, cfg] of Object.entries(trials)) {
     try {
-      const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${key}`, {
+      const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with the word OK.' }] }] }),
+        body: JSON.stringify({ contents: [{ parts: [{ text: 'In one short sentence, what is 2+2?' }] }], generationConfig: cfg }),
       });
-      out.probe[m] = gr.status;
-    } catch (e) { out.probe[m] = 'ERR ' + e.message; }
+      const d = await gr.json();
+      const c = d.candidates && d.candidates[0];
+      const text = c && c.content && c.content.parts && c.content.parts.map(p => p.text || '').join('');
+      out[name] = { status: gr.status, finishReason: c && c.finishReason, hasText: !!(text && text.trim()), text: (text || '').slice(0, 80), err: d.error && d.error.message && d.error.message.slice(0, 120) };
+    } catch (e) { out[name] = { exception: e.message }; }
   }
   res.json(out);
 });
