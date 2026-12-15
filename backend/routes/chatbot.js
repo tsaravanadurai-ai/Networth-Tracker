@@ -5,7 +5,7 @@ const { authenticateToken } = require('../middleware/auth');
 const router = express.Router();
 router.use(authenticateToken);
 
-const GEMINI_MODEL = 'gemini-flash-latest'; // self-updating free Flash alias
+const GEMINI_MODEL = 'gemini-3.5-flash'; // current free Flash model
 const MONTHS = ['', 'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'];
 
