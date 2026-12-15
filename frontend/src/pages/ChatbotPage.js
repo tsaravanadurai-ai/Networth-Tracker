@@ -7,9 +7,11 @@ function ChatbotPage() {
   ]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [ai, setAi] = useState(null);
   const endRef = useRef(null);
 
   useEffect(() => { endRef.current && endRef.current.scrollIntoView({ behavior: 'smooth' }); }, [messages, busy]);
+  useEffect(() => { api.get('/chatbot/status').then(r => setAi(r.data.aiEnabled)).catch(() => {}); }, []);
 
   const send = async (text) => {
     const question = (text != null ? text : input).trim();
@@ -27,7 +29,10 @@ function ChatbotPage() {
 
   return (
     <div>
-      <h2 style={{ marginBottom: '1rem' }}>Assistant</h2>
+      <h2 style={{ marginBottom: '0.25rem' }}>Assistant</h2>
+      <p style={{ margin: '0 0 1rem', fontSize: '0.8rem', color: 'var(--gray-500)' }}>
+        {ai === null ? '' : ai ? 'AI answers on — document questions get natural-language replies.' : 'Rule-based mode — set a Gemini key to enable AI answers.'}
+      </p>
       <div className="card" style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 220px)', minHeight: '420px' }}>
         <div style={{ flex: 1, overflowY: 'auto', padding: '1rem' }}>
           {messages.map((m, i) => (

@@ -206,15 +206,14 @@ const STOP = new Set(['do', 'i', 'have', 'has', 'had', 'a', 'an', 'the', 'any', 
 
 // Find the smallest span of text that contains the most query terms (the
 // tightest cluster), so an adjacent phrase like "booking charges" beats two
-// words that merely co-occur far apart. Returns a padded snippet around it.
-function bestSnippet(text, terms) {
-  if (!text || terms.length === 0) return '';
+// words that merely co-occur far apart. Returns {lo, hi} or null.
+function bestClusterRange(text, terms) {
+  if (!text || terms.length === 0) return null;
   const lower = text.toLowerCase();
   const present = [...new Set(terms)].filter(t => lower.includes(t));
-  if (present.length === 0) return '';
+  if (present.length === 0) return null;
   const tIndex = new Map(present.map((t, i) => [t, i]));
 
-  // All occurrences of present terms, in document order.
   const occ = [];
   for (const t of present) {
     let i = lower.indexOf(t);
@@ -222,7 +221,6 @@ function bestSnippet(text, terms) {
   }
   occ.sort((a, b) => a.pos - b.pos);
 
-  // Min-window over occurrences containing all distinct present terms.
   const need = present.length;
   const cnt = new Array(need).fill(0);
   let have = 0, left = 0, best = null;
@@ -235,12 +233,81 @@ function bestSnippet(text, terms) {
       left++;
     }
   }
-  if (!best) { // not all terms together anywhere — fall back to first occurrence
-    best = { lo: occ[0].pos, hi: occ[0].end };
-  }
-  const start = Math.max(0, best.lo - 70);
-  const end = Math.min(text.length, best.hi + 110);
+  if (!best) best = { lo: occ[0].pos, hi: occ[0].end };
+  return best;
+}
+
+// A short quoted snippet around the best cluster (used when no AI key is set).
+function bestSnippet(text, terms) {
+  const r = bestClusterRange(text, terms);
+  if (!r) return '';
+  const start = Math.max(0, r.lo - 70);
+  const end = Math.min(text.length, r.hi + 110);
   return (start > 0 ? '…' : '') + text.slice(start, end).trim() + (end < text.length ? '…' : '');
+}
+
+// A larger chunk around the best cluster, to feed the AI as context.
+function relevantChunk(text, terms, size = 1400) {
+  if (!text) return '';
+  if (text.length <= size) return text;
+  const r = bestClusterRange(text, terms);
+  const center = r ? Math.floor((r.lo + r.hi) / 2) : 0;
+  let start = Math.max(0, center - Math.floor(size / 2));
+  let end = Math.min(text.length, start + size);
+  start = Math.max(0, end - size);
+  return (start > 0 ? '…' : '') + text.slice(start, end).trim() + (end < text.length ? '…' : '');
+}
+
+// Pull the most relevant document passages for a question, to show or to feed the AI.
+async function retrievePassages(db, q, limit = 3) {
+  const docs = (await db.execute('SELECT title, category, file_name, content_text FROM documents ORDER BY created_at DESC')).rows;
+  const terms = q.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !STOP.has(w));
+  if (terms.length === 0) return { docs, terms, passages: [] };
+  const scored = docs.map(d => {
+    const content = (d.content_text || '').toLowerCase();
+    const meta = (d.title + ' ' + (d.category || '') + ' ' + d.file_name).toLowerCase();
+    const contentHits = terms.filter(t => content.includes(t)).length;
+    const metaHits = terms.filter(t => meta.includes(t)).length;
+    return { d, score: contentHits * 2 + metaHits, contentHits };
+  }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, limit);
+  const passages = scored.map(x => ({
+    title: x.d.title, category: x.d.category,
+    snippet: x.contentHits ? bestSnippet(x.d.content_text, terms) : '',
+    chunk: x.contentHits ? relevantChunk(x.d.content_text, terms) : '',
+  }));
+  return { docs, terms, passages, scored };
+}
+
+// Ask Google Gemini to answer using only the supplied document excerpts.
+// Returns the answer text, or null on any failure (caller falls back).
+async function askGemini(question, passages) {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) return null;
+  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const context = passages.filter(p => p.chunk).map(p => `[${p.title}${p.category ? ' — ' + p.category : ''}]\n${p.chunk}`).join('\n\n');
+  if (!context) return null;
+  const prompt = `You are a helpful assistant inside a family's personal app. Answer the user's question using ONLY the document excerpts below. Be concise and direct — give the specific answer, not a summary of the whole document. Use ₹ for rupee amounts. If the answer is not in the excerpts, say you couldn't find it in the stored documents.\n\nQuestion: ${question}\n\nDocument excerpts:\n${context}`;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.2, maxOutputTokens: 500 },
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const text = data.candidates && data.candidates[0] && data.candidates[0].content
+      && data.candidates[0].content.parts && data.candidates[0].content.parts.map(p => p.text || '').join('').trim();
+    return text || null;
+  } catch (e) {
+    return null;
+  }
 }
 
 async function searchDocuments(db, q, explicit) {
@@ -273,6 +340,25 @@ async function searchDocuments(db, q, explicit) {
   return `${matches.length} document${matches.length > 1 ? 's' : ''} found:\n${list}\n\nOpen the Documents tab to view or download them.`;
 }
 
+// Answer a document question: try the AI (if a key is set and we have relevant
+// text), otherwise fall back to the rule-based snippet search.
+async function documentAnswer(db, q, explicit) {
+  const { passages } = await retrievePassages(db, q, 3);
+  if (passages.some(p => p.chunk)) {
+    const ai = await askGemini(q, passages);
+    if (ai) {
+      const titles = [...new Set(passages.filter(p => p.chunk).map(p => p.title))].join(', ');
+      return ai + `\n\n(from your documents: ${titles})`;
+    }
+  }
+  return searchDocuments(db, q, explicit);
+}
+
+// Whether AI answers are enabled (a Gemini key is configured).
+router.get('/status', (req, res) => {
+  res.json({ aiEnabled: !!process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || 'gemini-2.5-flash' });
+});
+
 router.post('/ask', async (req, res) => {
   try {
     const question = (req.body.question || '').toString().trim();
@@ -286,15 +372,15 @@ router.post('/ask', async (req, res) => {
 
     // If the question clearly mentions documents, search them (with feedback).
     if (/\bdocuments?\b|\bfile\b|\bcertificate\b|\bpolicy\b|\bpapers?\b/.test(q)) {
-      return res.json({ answer: await searchDocuments(db, q, true) });
+      return res.json({ answer: await documentAnswer(db, q, true) });
     }
 
     const a = answer(q, f);
     if (a) return res.json({ answer: a });
 
     // Fallback: maybe the question is about something inside a document.
-    const docAnswer = await searchDocuments(db, q, false);
-    if (docAnswer) return res.json({ answer: docAnswer });
+    const docAns = await documentAnswer(db, q, false);
+    if (docAns) return res.json({ answer: docAns });
 
     return res.json({
       answer: "I'm not sure about that one. I can answer questions about net worth, gold, shares, mutual funds, PPF, NPS, debt, bank reserves, each member, and your stored documents, including text inside them. Ask \"help\" to see examples.",
