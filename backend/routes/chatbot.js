@@ -314,6 +314,61 @@ async function askGemini(question, passages) {
   }
 }
 
+// Build the shared instruction + context prompt for either provider.
+function buildPrompt(question, passages) {
+  const context = passages.filter(p => p.chunk).map(p => `[${p.title}${p.category ? ' — ' + p.category : ''}]\n${p.chunk}`).join('\n\n');
+  if (!context) return null;
+  return {
+    system: 'You are a helpful assistant inside a family\'s personal app. Answer the user\'s question using ONLY the document excerpts provided. Be concise and direct — give the specific answer, not a summary of the whole document. Use ₹ for rupee amounts. If the answer is not in the excerpts, say you couldn\'t find it in the stored documents.',
+    user: `Question: ${question}\n\nDocument excerpts:\n${context}`,
+  };
+}
+
+// Groq — OpenAI-compatible, very fast. Returns answer text or null on failure.
+async function askGroq(question, passages) {
+  const key = process.env.GROQ_API_KEY;
+  if (!key) return null;
+  const p = buildPrompt(question, passages);
+  if (!p) return null;
+  const model = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'system', content: p.system }, { role: 'user', content: p.user }],
+        temperature: 0.2, max_tokens: 600,
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const text = data.choices && data.choices[0] && data.choices[0].message && (data.choices[0].message.content || '').trim();
+    return text || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Which AI provider is active (Groq preferred — it's much faster).
+function aiProvider() {
+  if (process.env.GROQ_API_KEY) return 'groq';
+  if (process.env.GEMINI_API_KEY) return 'gemini';
+  return null;
+}
+
+// Dispatch to whichever provider is configured.
+async function askAI(question, passages) {
+  const p = aiProvider();
+  if (p === 'groq') return askGroq(question, passages);
+  if (p === 'gemini') return askGemini(question, passages);
+  return null;
+}
+
 async function searchDocuments(db, q, explicit) {
   const docs = (await db.execute('SELECT title, category, file_name, content_text FROM documents ORDER BY created_at DESC')).rows;
   if (docs.length === 0) return explicit ? 'No documents are stored yet. Upload them in the Documents tab.' : null;
@@ -349,7 +404,7 @@ async function searchDocuments(db, q, explicit) {
 async function documentAnswer(db, q, explicit) {
   const { passages } = await retrievePassages(db, q, 3);
   if (passages.some(p => p.chunk)) {
-    const ai = await askGemini(q, passages);
+    const ai = await askAI(q, passages);
     if (ai) {
       const titles = [...new Set(passages.filter(p => p.chunk).map(p => p.title))].join(', ');
       return ai + `\n\n(from your documents: ${titles})`;
@@ -360,35 +415,44 @@ async function documentAnswer(db, q, explicit) {
 
 // Whether AI answers are enabled (a Gemini key is configured).
 router.get('/status', (req, res) => {
-  res.json({ aiEnabled: !!process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || GEMINI_MODEL });
+  const provider = aiProvider();
+  res.json({ aiEnabled: !!provider, provider: provider || 'none' });
 });
 
-// Diagnostic: confirms the Gemini key works and lists usable models. Never returns the key.
+// Diagnostic: times the active provider with a trivial prompt. Never returns the key.
 router.get('/ai-test', async (req, res) => {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) return res.json({ ok: false, reason: 'no GEMINI_API_KEY set' });
-  const model = process.env.GEMINI_MODEL || GEMINI_MODEL;
-  const out = { model, build: 'diag4' };
+  const provider = aiProvider();
+  if (!provider) return res.json({ ok: false, reason: 'no AI key set' });
+  const out = { provider, build: 'diag5' };
   const t0 = Date.now();
   try {
-    const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: 'In one short sentence, what is 2+2?' }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 800, thinkingConfig: { thinkingBudget: 0 } } }),
-    });
-    out.ms = Date.now() - t0;
-    const raw = await gr.text();
-    out.status = gr.status;
-    let d = {};
-    try { d = JSON.parse(raw); } catch (e) {}
-    const c = d.candidates && d.candidates[0];
-    const parts = c && c.content && c.content.parts;
-    const text = Array.isArray(parts) ? parts.map(p => p.text || '').join('') : '';
-    out.finishReason = c && c.finishReason;
-    out.hasText = !!(text && text.trim());
-    out.text = text.slice(0, 120);
-    out.usage = d.usageMetadata;
-    out.err = d.error && d.error.message && d.error.message.slice(0, 200);
-    if (!c) out.rawHead = raw.slice(0, 200);
+    if (provider === 'groq') {
+      const model = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+      out.model = model;
+      const gr = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${process.env.GROQ_API_KEY}` },
+        body: JSON.stringify({ model, messages: [{ role: 'user', content: 'In one short sentence, what is 2+2?' }], max_tokens: 50 }),
+      });
+      out.ms = Date.now() - t0;
+      const d = await gr.json();
+      out.status = gr.status;
+      out.text = (d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content || '').slice(0, 120);
+      out.err = d.error && (d.error.message || JSON.stringify(d.error)).slice(0, 200);
+    } else {
+      const model = process.env.GEMINI_MODEL || GEMINI_MODEL;
+      out.model = model;
+      const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: 'In one short sentence, what is 2+2?' }] }], generationConfig: { maxOutputTokens: 800, thinkingConfig: { thinkingBudget: 0 } } }),
+      });
+      out.ms = Date.now() - t0;
+      const d = await gr.json();
+      out.status = gr.status;
+      const c = d.candidates && d.candidates[0];
+      const parts = c && c.content && c.content.parts;
+      out.text = (Array.isArray(parts) ? parts.map(p => p.text || '').join('') : '').slice(0, 120);
+      out.err = d.error && d.error.message && d.error.message.slice(0, 200);
+    }
   } catch (e) { out.exception = e.message; }
   res.json(out);
 });
