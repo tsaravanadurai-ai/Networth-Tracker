@@ -191,6 +191,54 @@ function answer(q, f) {
   return null;
 }
 
+// Search documents by title, category, file name and extracted content.
+// explicit=true → the user clearly asked about documents (give feedback even on no match).
+// explicit=false → used as a fallback; returns null unless there's a real content hit.
+async function searchDocuments(db, q, explicit) {
+  const docs = (await db.execute('SELECT title, category, file_name, content_text FROM documents ORDER BY created_at DESC')).rows;
+  if (docs.length === 0) return explicit ? 'No documents are stored yet. Upload them in the Documents tab.' : null;
+  const stop = new Set(['do', 'i', 'have', 'a', 'an', 'the', 'any', 'show', 'me', 'my', 'our', 'document', 'documents',
+    'file', 'files', 'stored', 'is', 'there', 'for', 'of', 'please', 'find', 'get', 'where', 'what', 'whats', 'number',
+    'details', 'detail', 'about', 'in', 'on', 'read', 'tell', 'does', 'say', 'to', 'and', 'can', 'you', 'it']);
+  const terms = q.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !stop.has(w));
+
+  const snippetFor = (text, ts) => {
+    if (!text) return '';
+    const lower = text.toLowerCase();
+    for (const t of ts) {
+      const i = lower.indexOf(t);
+      if (i >= 0) {
+        const start = Math.max(0, i - 60), end = Math.min(text.length, i + t.length + 80);
+        return (start > 0 ? '…' : '') + text.slice(start, end).trim() + (end < text.length ? '…' : '');
+      }
+    }
+    return '';
+  };
+
+  if (terms.length === 0) {
+    if (!explicit) return null;
+    return `You have ${docs.length} document${docs.length > 1 ? 's' : ''} stored: ${docs.slice(0, 15).map(d => d.title).join(', ')}${docs.length > 15 ? '…' : ''}.`;
+  }
+
+  const matches = docs.map(d => {
+    const hay = (d.title + ' ' + (d.category || '') + ' ' + d.file_name + ' ' + (d.content_text || '')).toLowerCase();
+    const hit = terms.some(t => hay.includes(t));
+    const inContent = terms.some(t => (d.content_text || '').toLowerCase().includes(t));
+    return { d, hit, snippet: inContent ? snippetFor(d.content_text, terms) : '' };
+  }).filter(x => x.hit);
+
+  if (matches.length === 0) {
+    if (!explicit) return null;
+    return `No documents match that. You have ${docs.length} stored: ${docs.slice(0, 10).map(d => d.title).join(', ')}${docs.length > 10 ? '…' : ''}.`;
+  }
+  // As a silent fallback, only answer when we actually found text inside a document.
+  if (!explicit && !matches.some(x => x.snippet)) return null;
+  const list = matches.slice(0, 10).map(x =>
+    `• ${x.d.title}${x.d.category ? ` (${x.d.category})` : ''}` + (x.snippet ? `\n   “${x.snippet}”` : '')
+  ).join('\n');
+  return `${matches.length} document${matches.length > 1 ? 's' : ''} found:\n${list}\n\nOpen the Documents tab to view or download them.`;
+}
+
 router.post('/ask', async (req, res) => {
   try {
     const question = (req.body.question || '').toString().trim();
@@ -202,49 +250,20 @@ router.post('/ask', async (req, res) => {
     if (!lm) return res.json({ answer: "I don't have any financial entries yet. Add some monthly data and I can answer questions about it." });
     const f = await buildFinancials(db, lm.year, lm.month);
 
-    // Document questions first
+    // If the question clearly mentions documents, search them (with feedback).
     if (/\bdocuments?\b|\bfile\b|\bcertificate\b|\bpolicy\b|\bpapers?\b/.test(q)) {
-      const docs = (await db.execute('SELECT title, category, file_name, content_text FROM documents ORDER BY created_at DESC')).rows;
-      if (docs.length === 0) return res.json({ answer: 'No documents are stored yet. Upload them in the Documents tab.' });
-      // keyword search over titles, categories, notes AND the extracted file text
-      const stop = new Set(['do', 'i', 'have', 'a', 'an', 'the', 'any', 'show', 'me', 'my', 'our', 'document', 'documents', 'file', 'files', 'stored', 'is', 'there', 'for', 'of', 'please', 'find', 'get', 'where', 'what', 'whats', 'number', 'details', 'detail', 'about', 'in', 'on', 'read', 'tell', 'does', 'say']);
-      const terms = q.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !stop.has(w));
-
-      // Pull a short snippet of surrounding text where a term appears in the content.
-      const snippetFor = (text, ts) => {
-        if (!text) return '';
-        const lower = text.toLowerCase();
-        for (const t of ts) {
-          const i = lower.indexOf(t);
-          if (i >= 0) {
-            const start = Math.max(0, i - 60), end = Math.min(text.length, i + t.length + 80);
-            return (start > 0 ? '…' : '') + text.slice(start, end).trim() + (end < text.length ? '…' : '');
-          }
-        }
-        return '';
-      };
-
-      let matches = docs.map(d => {
-        const hay = (d.title + ' ' + (d.category || '') + ' ' + d.file_name + ' ' + (d.content_text || '')).toLowerCase();
-        const hit = terms.length === 0 || terms.some(t => hay.includes(t));
-        const inContent = terms.some(t => (d.content_text || '').toLowerCase().includes(t));
-        return { d, hit, snippet: inContent ? snippetFor(d.content_text, terms) : '' };
-      }).filter(x => x.hit);
-
-      if (matches.length === 0) {
-        return res.json({ answer: `No documents match that. You have ${docs.length} stored: ${docs.slice(0, 10).map(d => d.title).join(', ')}${docs.length > 10 ? '…' : ''}.` });
-      }
-      const list = matches.slice(0, 10).map(x =>
-        `• ${x.d.title}${x.d.category ? ` (${x.d.category})` : ''}` + (x.snippet ? `\n   “${x.snippet}”` : '')
-      ).join('\n');
-      return res.json({ answer: `${matches.length} document${matches.length > 1 ? 's' : ''} found:\n${list}\n\nOpen the Documents tab to view or download them.` });
+      return res.json({ answer: await searchDocuments(db, q, true) });
     }
 
     const a = answer(q, f);
     if (a) return res.json({ answer: a });
 
+    // Fallback: maybe the question is about something inside a document.
+    const docAnswer = await searchDocuments(db, q, false);
+    if (docAnswer) return res.json({ answer: docAnswer });
+
     return res.json({
-      answer: "I'm not sure about that one. I can answer questions about net worth, gold, shares, mutual funds, PPF, NPS, debt, bank reserves, each member, and your stored documents. Ask \"help\" to see examples.",
+      answer: "I'm not sure about that one. I can answer questions about net worth, gold, shares, mutual funds, PPF, NPS, debt, bank reserves, each member, and your stored documents, including text inside them. Ask \"help\" to see examples.",
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
