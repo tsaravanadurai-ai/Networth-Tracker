@@ -204,28 +204,42 @@ const STOP = new Set(['do', 'i', 'have', 'has', 'had', 'a', 'an', 'the', 'any', 
   'those', 'how', 'when', 'who', 'whom', 'why', 'which', 'will', 'with', 'from', 'by', 'as', 'if', 'so', 'than',
   'then', 'also', 'much', 'many', 'lot', 'per', 'all', 'some', 'may', 'might', 'must', 'shall', 'our']);
 
-// Pick the passage where the most query terms appear together, so the snippet
-// lands on the answer rather than the first stray word.
+// Find the smallest span of text that contains the most query terms (the
+// tightest cluster), so an adjacent phrase like "booking charges" beats two
+// words that merely co-occur far apart. Returns a padded snippet around it.
 function bestSnippet(text, terms) {
   if (!text || terms.length === 0) return '';
   const lower = text.toLowerCase();
-  const positions = [];
-  for (const t of terms) {
+  const present = [...new Set(terms)].filter(t => lower.includes(t));
+  if (present.length === 0) return '';
+  const tIndex = new Map(present.map((t, i) => [t, i]));
+
+  // All occurrences of present terms, in document order.
+  const occ = [];
+  for (const t of present) {
     let i = lower.indexOf(t);
-    while (i >= 0 && positions.length < 4000) { positions.push(i); i = lower.indexOf(t, i + 1); }
+    while (i >= 0 && occ.length < 8000) { occ.push({ pos: i, end: i + t.length, ti: tIndex.get(t) }); i = lower.indexOf(t, i + 1); }
   }
-  if (positions.length === 0) return '';
-  const WIN = 220;
-  let best = null;
-  for (const pos of positions) {
-    const wStart = Math.max(0, pos - 30);
-    const wEnd = Math.min(text.length, pos + WIN);
-    const window = lower.slice(wStart, wEnd);
-    const score = terms.reduce((n, t) => n + (window.includes(t) ? 1 : 0), 0);
-    if (!best || score > best.score || (score === best.score && pos < best.pos)) best = { pos, score, wStart, wEnd };
+  occ.sort((a, b) => a.pos - b.pos);
+
+  // Min-window over occurrences containing all distinct present terms.
+  const need = present.length;
+  const cnt = new Array(need).fill(0);
+  let have = 0, left = 0, best = null;
+  for (let right = 0; right < occ.length; right++) {
+    if (cnt[occ[right].ti]++ === 0) have++;
+    while (have === need) {
+      const lo = occ[left].pos, hi = occ[right].end, span = hi - lo;
+      if (!best || span < best.span) best = { lo, hi, span };
+      if (--cnt[occ[left].ti] === 0) have--;
+      left++;
+    }
   }
-  const start = Math.max(0, best.wStart - 10);
-  const end = Math.min(text.length, best.wEnd);
+  if (!best) { // not all terms together anywhere — fall back to first occurrence
+    best = { lo: occ[0].pos, hi: occ[0].end };
+  }
+  const start = Math.max(0, best.lo - 70);
+  const end = Math.min(text.length, best.hi + 110);
   return (start > 0 ? '…' : '') + text.slice(start, end).trim() + (end < text.length ? '…' : '');
 }
 
